@@ -50,3 +50,40 @@ class Faceit:
             return r.json()
         raise RuntimeError(f"Failed after retries: {path}")
 
+
+def fetch_history(api, player_id, game):
+    """All matches of a game. Pages by offset; when the API refuses large
+    offsets, continues with a 'to' timestamp window."""
+    items, seen = [], set()
+    to_ts, offset = None, 0
+    while True:
+        params = dict(game=game, offset=offset, limit=100)
+        if to_ts:
+            params["to"] = to_ts
+        try:
+            page = api.get(f"/players/{player_id}/history", **params)
+        except requests.HTTPError:
+            page = None  # e.g. offset too large
+        batch = (page or {}).get("items", [])
+        new = [m for m in batch if m["match_id"] not in seen]
+        for m in new:
+            seen.add(m["match_id"])
+            items.append(m)
+        print(f"  history: {len(items)} matches", end="\r")
+
+        if new and len(batch) == 100 and offset + 100 < 1000:
+            offset += 100  # next page in the current window
+            continue
+        if offset == 0 and not new:
+            break  # window gave nothing new -> reached the beginning
+        # API caps offsets around 1000: slide the time window to the oldest match seen
+        to_ts, offset = _oldest(items), 0
+    print()
+    return items
+
+
+def _oldest(items):
+    ts = [m.get("started_at") or m.get("finished_at") for m in items]
+    ts = [t for t in ts if t]
+    return min(ts) if ts else None
+

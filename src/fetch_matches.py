@@ -87,3 +87,51 @@ def _oldest(items):
     ts = [t for t in ts if t]
     return min(ts) if ts else None
 
+
+def main():
+    load_env()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--nickname", required=True)
+    ap.add_argument("--game", default="cs2")
+    ap.add_argument("--also-csgo", action="store_true", help="also download old CS:GO matches")
+    args = ap.parse_args()
+
+    key = os.environ.get("FACEIT_API_KEY")
+    if not key:
+        sys.exit("Set FACEIT_API_KEY (env var or .env file). Get it at https://developers.faceit.com")
+
+    api = Faceit(key)
+    player = api.get("/players", nickname=args.nickname)
+    if not player:
+        sys.exit(f"Player '{args.nickname}' not found")
+    pid = player["player_id"]
+    print(f"Player {player['nickname']} ({pid})")
+
+    (RAW / "matches").mkdir(parents=True, exist_ok=True)
+    (RAW / "stats").mkdir(parents=True, exist_ok=True)
+    (RAW / "player.json").write_text(json.dumps(player, indent=1), encoding="utf-8")
+
+    games = [args.game] + (["csgo"] if args.also_csgo else [])
+    history = []
+    for g in games:
+        print(f"Fetching {g} history...")
+        h = fetch_history(api, pid, g)
+        for m in h:
+            m["_game"] = g
+        history += h
+    (RAW / "history.json").write_text(json.dumps(history, indent=1), encoding="utf-8")
+    print(f"Total matches in history: {len(history)}")
+
+    for i, m in enumerate(history, 1):
+        mid = m["match_id"]
+        for kind, path in (("matches", f"/matches/{mid}"), ("stats", f"/matches/{mid}/stats")):
+            f = RAW / kind / f"{mid}.json"
+            data = api.get(path)
+            f.write_text(json.dumps(data), encoding="utf-8")
+            time.sleep(0.1)
+        print(f"  details {i}/{len(history)}", end="\r")
+    print("\nDone. Next: python src/build_dataset.py")
+
+
+if __name__ == "__main__":
+    main()

@@ -126,6 +126,8 @@ def main():
         mid = m["match_id"]
         for kind, path in (("matches", f"/matches/{mid}"), ("stats", f"/matches/{mid}/stats")):
             f = RAW / kind / f"{mid}.json"
+            if f.exists():
+                continue
             data = api.get(path)
             f.write_text(json.dumps(data), encoding="utf-8")
             time.sleep(0.1)

@@ -121,3 +121,21 @@ def parse_match(mid, hist, details, stats, me):
         teammates="|".join(mates),
     )
 
+
+def add_features(df, tz, session_gap, friend_min):
+    df = df.sort_values("started_at").reset_index(drop=True)
+    df["start"] = pd.to_datetime(df["started_at"], unit="s", utc=True).dt.tz_convert(tz)
+    df["end"] = pd.to_datetime(df["finished_at"], unit="s", utc=True).dt.tz_convert(tz)
+    df["duration_min"] = (df["end"] - df["start"]).dt.total_seconds() / 60
+    df["hour"] = df["start"].dt.hour
+    df["weekday"] = df["start"].dt.dayofweek  # 0 = Monday
+    df["is_weekend"] = (df["weekday"] >= 5).astype(int)
+    df["month"] = df["start"].dt.strftime("%Y-%m")
+    df["match_index"] = np.arange(len(df))
+
+    # time-of-day buckets (local time)
+    df["daypart"] = pd.cut(
+        df["hour"], bins=[-1, 5, 11, 17, 23], labels=["night 0-6", "morning 6-12", "day 12-18", "evening 18-24"]
+    )
+
+    return df

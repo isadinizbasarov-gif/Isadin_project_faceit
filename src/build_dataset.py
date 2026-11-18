@@ -138,4 +138,22 @@ def add_features(df, tz, session_gap, friend_min):
         df["hour"], bins=[-1, 5, 11, 17, 23], labels=["night 0-6", "morning 6-12", "day 12-18", "evening 18-24"]
     )
 
+    # sessions: new session if break since previous match end > session_gap minutes
+    gap = (df["start"] - df["end"].shift()).dt.total_seconds() / 60
+    df["gap_min"] = gap
+    df["days_since_prev"] = gap / 1440
+    df["session_id"] = (gap.isna() | (gap > session_gap)).cumsum()
+    df["match_in_session"] = df.groupby("session_id").cumcount() + 1
+    df["session_length"] = df.groupby("session_id")["match_id"].transform("count")
+
+    # streak BEFORE the match: +k = k wins in a row, -k = k losses in a row
+    streak, cur = [], 0
+    for w in df["win"]:
+        streak.append(cur)
+        cur = (cur + 1 if cur >= 0 else 1) if w == 1 else (cur - 1 if cur <= 0 else -1)
+    df["streak_before"] = streak
+    df["loss_streak_before"] = (-df["streak_before"]).clip(lower=0)
+    df["prev_win"] = df["win"].shift()
+    df["prev_kd"] = df["kd"].shift()
+
     return df

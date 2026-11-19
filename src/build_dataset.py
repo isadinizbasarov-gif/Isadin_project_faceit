@@ -156,4 +156,25 @@ def add_features(df, tz, session_gap, friend_min):
     df["prev_win"] = df["win"].shift()
     df["prev_kd"] = df["kd"].shift()
 
+    # friends = teammates you played with at least `friend_min` times.
+    # They get anonymous labels F1, F2, ... (F1 = most frequent) so no real ids are published.
+    counts = pd.Series([t for ts in df["teammates"] for t in ts.split("|") if t]).value_counts()
+    friends = counts[counts >= friend_min].index
+    label = {pid: f"F{i+1}" for i, pid in enumerate(friends)}
+    df["friends"] = df["teammates"].apply(lambda s: "|".join(sorted(
+        (label[t] for t in s.split("|") if t in label), key=lambda x: int(x[1:]))))
+    df["friends_in_team"] = df["friends"].apply(lambda s: len(s.split("|")) if s else 0)
+    df["with_friends"] = (df["friends_in_team"] > 0).astype(int)
+    df["party_size"] = df["friends_in_team"] + 1  # estimate: you + regular friends
+
+    df["elo_diff"] = df["my_team_elo"] - df["enemy_team_elo"]
+    df["overperformance"] = df["win"] - df["faceit_win_prob"]  # >0 = won more than FACEIT expected
+    df["level_diff"] = df["my_team_level"] - df["enemy_team_level"]
+    df["round_diff"] = df["my_score"] - df["enemy_score"]
+    # per-round versions of in-match stats (matches have different lengths)
+    for c in ["first_kills", "entry_count", "entry_wins", "clutch_kills", "utility_damage",
+              "enemies_flashed", "flash_successes", "sniper_kills", "deaths", "assists"]:
+        if c in df:
+            df[c + "_pr"] = df[c] / df["rounds"]
     return df
+

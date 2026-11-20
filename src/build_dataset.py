@@ -178,3 +178,41 @@ def add_features(df, tz, session_gap, friend_min):
             df[c + "_pr"] = df[c] / df["rounds"]
     return df
 
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--raw", default=str(ROOT / "data" / "raw"))
+    ap.add_argument("--out", default=str(ROOT / "data" / "matches.csv"))
+    ap.add_argument("--tz", default="Asia/Almaty", help="your local time zone")
+    ap.add_argument("--session-gap", type=int, default=60, help="minutes of break that start a new session")
+    ap.add_argument("--friend-min", type=int, default=20, help="games together to count as a friend")
+    args = ap.parse_args()
+
+    raw = Path(args.raw)
+    me = json.loads((raw / "player.json").read_text(encoding="utf-8"))["player_id"]
+    history = json.loads((raw / "history.json").read_text(encoding="utf-8"))
+
+    def load(kind, mid):
+        f = raw / kind / f"{mid}.json"
+        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+
+    rows, skipped = [], 0
+    for h in history:
+        if h.get("status", "FINISHED") not in ("FINISHED", "finished"):
+            skipped += 1
+            continue
+        r = parse_match(h["match_id"], h, load("matches", h["match_id"]), load("stats", h["match_id"]), me)
+        if r is None:
+            skipped += 1
+        else:
+            rows.append(r)
+
+    df = add_features(pd.DataFrame(rows), args.tz, args.session_gap, args.friend_min)
+    df = df.drop(columns=["teammates"])  # keep other players' ids out of the public repo
+    df.to_csv(args.out, index=False)
+    print(f"Saved {len(df)} matches to {args.out} (skipped {skipped}: unfinished/cancelled/no stats)")
+    print(f"Period: {df['start'].min():%Y-%m-%d} → {df['start'].max():%Y-%m-%d}, winrate {df['win'].mean():.1%}")
+
+
+if __name__ == "__main__":
+    main()

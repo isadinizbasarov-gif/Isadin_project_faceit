@@ -120,6 +120,42 @@ def main():
         f"each extra loss in a row changes odds of winning ×{np.exp(coef):.2f}, p = {p:.3f}")
     say(f"- **Verdict:** {'supported' if p < .05 and coef < 0 else 'not supported'} at α = 0.05\n")
 
+    # ---------- H2: time of day ----------
+    say("## H2. Time of day: do I play worse at night?")
+    order = ["morning 6-12", "day 12-18", "evening 18-24", "night 0-6"]
+    g = winrate_bar(df, "daypart", "Win rate by time of day", "h2_daypart.png", order=order, xlabel="Local time")
+    for k, r in g.iterrows():
+        say(f"- {k}: {r['wr']:.1%} (n={int(r['count'])})")
+    say(f"- Chi-square test p = {chi2(df, 'daypart'):.3f}")
+    night = df["daypart"] == "night 0-6"
+    if night.sum() >= 10:
+        t = stats.mannwhitneyu(df.loc[night, "adr"].dropna(), df.loc[~night, "adr"].dropna())
+        say(f"- ADR at night {df.loc[night, 'adr'].mean():.1f} vs other {df.loc[~night, 'adr'].mean():.1f}, "
+            f"Mann-Whitney p = {t.pvalue:.3f}")
+    # hourly ADR line
+    h = df.groupby("hour")["adr"].agg(["mean", "count"])
+    h = h[h["count"] >= 5]
+    fig, ax = plt.subplots(figsize=(9, 4.8))
+    ax.plot(h.index, h["mean"], marker="o", c=C_MAIN)
+    ax.axhline(df["adr"].mean(), ls="--", c="#333", lw=1)
+    ax.set(xlabel="Hour (local)", ylabel="Mean ADR", xticks=range(0, 24, 2))
+    ax.set_title("My damage per round by hour of day", loc="left", fontweight="bold")
+    fig.tight_layout(); fig.savefig(FIG / "h2_adr_by_hour.png"); plt.close(fig)
+    say("")
+
+    # ---------- H3: fatigue within a session ----------
+    say("## H3. Fatigue: does performance drop the longer I play in one sitting?")
+    df["mis_grp"] = df["match_in_session"].clip(upper=5).astype(int).astype(str).replace({"5": "5+"})
+    g = winrate_bar(df, "mis_grp", "Win rate by match number in a session", "h3_session.png",
+                    order=["1", "2", "3", "4", "5+"], xlabel="Match # in the session")
+    for k, r in g.iterrows():
+        say(f"- match #{k}: {r['wr']:.1%} (n={int(r['count'])})")
+    rho, p = stats.spearmanr(df["match_in_session"], df["adr"], nan_policy="omit")
+    say(f"- Spearman correlation (match # vs ADR): ρ = {rho:.3f}, p = {p:.3f}")
+    m = smf.logit(f"win ~ match_in_session{ctrl}", df.dropna(subset=["elo_diff"] if has_elo else [])).fit(disp=0)
+    say(f"- Logistic regression: each next match changes odds ×{np.exp(m.params['match_in_session']):.2f}, "
+        f"p = {m.pvalues['match_in_session']:.3f}\n")
+
 
 
 if __name__ == "__main__":

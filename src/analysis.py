@@ -156,6 +156,45 @@ def main():
     say(f"- Logistic regression: each next match changes odds ×{np.exp(m.params['match_in_session']):.2f}, "
         f"p = {m.pvalues['match_in_session']:.3f}\n")
 
+    # ---------- H4: friends ----------
+    say("## H4. Friends: does a full stack win more, and with whom do I win most?")
+    df["stack"] = df["party_size"].clip(lower=2).map({2: "duo (or solo)", 3: "3-stack", 4: "4-stack", 5: "full 5-stack"})
+    g = winrate_bar(df, "stack", "Win rate by how many regular friends are in my team", "h4_stack.png",
+                    order=["duo (or solo)", "3-stack", "4-stack", "full 5-stack"], xlabel="")
+    for k, r in g.iterrows():
+        say(f"- {k}: {r['wr']:.1%} (n={int(r['count'])})")
+    say(f"- Chi-square p = {chi2(df, 'stack'):.3f}")
+    m = smf.logit(f"win ~ party_size{ctrl}", df).fit(disp=0)
+    say(f"- Logistic regression: each extra friend changes odds ×{np.exp(m.params['party_size']):.2f}, "
+        f"p = {m.pvalues['party_size']:.3f}")
+    rho, p = stats.spearmanr(df["party_size"], df["kd"])
+    say(f"- My own K/D vs party size: Spearman ρ = {rho:.3f}, p = {p:.3f}")
+    # per-friend effect (anonymised F1, F2, ...)
+    fr = sorted({f for s_ in df["friends"].dropna() for f in s_.split("|")}, key=lambda x: int(x[1:]))
+    rows = []
+    for f in fr:
+        w = df["friends"].fillna("").str.split("|").apply(lambda l: f in l)
+        if w.sum() < 50 or (~w).sum() < 50:
+            continue
+        rows.append(dict(friend=f, games=int(w.sum()), wr_with=df.loc[w, "win"].mean(),
+                         wr_without=df.loc[~w, "win"].mean(), my_kd_with=df.loc[w, "kd"].mean(),
+                         p=stats.chi2_contingency(pd.crosstab(w, df["win"]))[1]))
+    if rows:
+        fr_df = pd.DataFrame(rows).set_index("friend")
+        fr_df["delta_pp"] = (fr_df["wr_with"] - fr_df["wr_without"]) * 100
+        fr_df = fr_df.sort_values("delta_pp")
+        say("\nWin rate with vs without each regular teammate (anonymised):\n")
+        say(fr_df.round(3).to_markdown())
+        fig, ax = plt.subplots(figsize=(9, 0.42 * len(fr_df) + 1.8))
+        ax.barh(fr_df.index + "  (n=" + fr_df["games"].astype(str) + ")", fr_df["delta_pp"],
+                color=[C_MAIN if v > 0 else C_BAD for v in fr_df["delta_pp"]])
+        ax.axvline(0, c="#333", lw=1)
+        ax.set_xlabel("Win rate with this friend minus without (percentage points)")
+        ax.set_title("Who is my lucky teammate?", loc="left", fontweight="bold")
+        fig.tight_layout(); fig.savefig(FIG / "h4_friends.png"); plt.close(fig)
+        say(f"- Note: {len(fr_df)} comparisons → with Bonferroni correction significance needs p < {0.05/len(fr_df):.4f}")
+    say("")
+
 
 
 if __name__ == "__main__":

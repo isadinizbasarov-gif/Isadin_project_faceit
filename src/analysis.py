@@ -195,6 +195,16 @@ def main():
         say(f"- Note: {len(fr_df)} comparisons → with Bonferroni correction significance needs p < {0.05/len(fr_df):.4f}")
     say("")
 
+    # ---------- H5: maps ----------
+    say("## H5. Maps: where am I actually good?")
+    mp = df.groupby("map").agg(n=("win", "size"), wr=("win", "mean"), adr=("adr", "mean"), kd=("kd", "mean"))
+    mp = mp[mp["n"] >= 15].sort_values("wr", ascending=False)
+    say(mp.round(3).to_markdown())
+    say(f"- Chi-square p (win rate differs between maps) = {chi2(df[df['map'].isin(mp.index)], 'map'):.3f}")
+    winrate_bar(df[df["map"].isin(mp.index)], "map", "Win rate by map", "h5_maps.png",
+                order=list(mp.index), min_n=15, xlabel="")
+    say("")
+
 
 
 if __name__ == "__main__":

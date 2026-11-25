@@ -205,6 +205,61 @@ def main():
                 order=list(mp.index), min_n=15, xlabel="")
     say("")
 
+    # ---------- Long-term trend ----------
+    say("## Progress over time: Elo vs my stats")
+    q = df.set_index("start").resample("QE").agg(
+        {"my_team_elo": "mean", "kd": "mean", "adr": "mean", "win": ["mean", "size"]})
+    q.columns = ["team_elo", "kd", "adr", "wr", "n"]
+    q = q[q["n"] >= 20]
+    q.index = q.index.tz_localize(None).to_period("Q").astype(str)
+    say(q.round(2).to_markdown())
+    fig, ax1 = plt.subplots(figsize=(10, 5))
+    ax1.plot(q.index, q["team_elo"], c=C_MAIN, marker="o", label="Avg Elo of my team")
+    ax1.set_ylabel("Elo", color=C_MAIN)
+    ax2 = ax1.twinx()
+    ax2.plot(q.index, q["wr"] * 100, c=C_BAD, marker="s", label="Win rate %")
+    ax2.plot(q.index, q["kd"] * 50, c=C_ALT, marker="^", label="K/D × 50")
+    ax2.set_ylim(20, 80); ax2.set_ylabel("Win rate % / K/D×50", color="#666"); ax2.grid(False)
+    ax1.set_title("Elo goes up, win rate & K/D stay flat", loc="left", fontweight="bold")
+    fig.legend(loc="upper left", bbox_to_anchor=(0.09, 0.86), frameon=False, fontsize=12)
+    ax1.tick_params(axis="x", rotation=45)
+    fig.tight_layout(); fig.savefig(FIG / "trend.png"); plt.close(fig)
+    rho, p = stats.spearmanr(df["match_index"], df["my_team_elo"], nan_policy="omit")
+    rho2, p2 = stats.spearmanr(df["match_index"], df["kd"], nan_policy="omit")
+    say(f"- Team Elo over time: ρ = {rho:.3f} (p = {p:.3g}); my K/D over time: ρ = {rho2:.3f} (p = {p2:.3f})\n")
+
+    # ---------- H6: in-match — what do I do in winning games? ----------
+    say("## H6. In the game: which of MY actions matter for the win?")
+    _, edges = pd.qcut(df["adr"], 5, retbins=True)
+    adr_lbl = [f"<{edges[1]:.0f}"] + [f"{a:.0f}–{b:.0f}" for a, b in zip(edges[1:-2], edges[2:-1])] + [f"{edges[-2]:.0f}+"]
+    df["adr_q"] = pd.qcut(df["adr"], 5, labels=adr_lbl)
+    g = winrate_bar(df.dropna(subset=["adr_q"]), "adr_q", "The more damage I deal, the more I win",
+                    "h6_adr.png", order=adr_lbl, xlabel="My damage per round (ADR), 5 equal groups of matches")
+    for k, r in g.iterrows():
+        say(f"- ADR {k}: {r['wr']:.1%} (n={int(r['count'])})")
+    df["kill_rank_lbl"] = df["kill_rank_in_team"].clip(upper=5).astype(int).astype(str)
+    g = df.groupby("kill_rank_lbl")["win"].agg(["mean", "count"])
+    say("- Win rate by my kill rank inside the team (1 = top-fragger): " +
+        ", ".join(f"#{k}: {r['mean']:.0%}" for k, r in g.iterrows()) +
+        f" — chi² p = {chi2(df, 'kill_rank_lbl'):.3f}")
+    cand = ["adr", "kr", "deaths_pr", "assists_pr", "hs_pct", "first_kills_pr", "clutch_kills_pr",
+            "utility_damage_pr", "flash_successes_pr", "sniper_kills_pr"]
+    cand = [c for c in cand if c in df and df[c].notna().mean() > .9]
+    x = df.dropna(subset=cand + ["win"])
+    Z = (x[cand] - x[cand].mean()) / x[cand].std()
+    m = smf.logit("win ~ " + " + ".join(cand), pd.concat([Z, x["win"]], axis=1)).fit(disp=0)
+    co = pd.DataFrame({"odds_x_per_1sd": np.exp(m.params[cand]), "p": m.pvalues[cand]}).sort_values("odds_x_per_1sd")
+    say("\nLogistic regression on my standardized in-match stats (odds multiplier per +1 SD, all together):\n")
+    say(co.round(3).to_markdown())
+    fig, ax = plt.subplots(figsize=(9, 5.5))
+    ax.barh([PRETTY.get(c, c) for c in co.index], (co["odds_x_per_1sd"] - 1) * 100,
+            color=[(C_MAIN if v > 1 else C_BAD) if p < .05 else C_ALT for v, p in zip(co["odds_x_per_1sd"], co["p"])])
+    ax.axvline(0, c="#333", lw=1)
+    ax.set_xlabel("Change in odds of winning when the stat is higher than usual, %\n(blue = helps, red = hurts, grey = no real effect)")
+    ax.set_title("Which of my in-game stats drive wins", loc="left", fontweight="bold")
+    fig.tight_layout(); fig.savefig(FIG / "h6_drivers.png"); plt.close(fig)
+    say(f"- Pseudo R² = {m.prsquared:.3f}\n")
+
 
 
 if __name__ == "__main__":

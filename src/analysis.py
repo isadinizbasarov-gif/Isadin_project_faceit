@@ -260,6 +260,45 @@ def main():
     fig.tight_layout(); fig.savefig(FIG / "h6_drivers.png"); plt.close(fig)
     say(f"- Pseudo R² = {m.prsquared:.3f}\n")
 
+    # ---------- Model: what predicts a win? ----------
+    say("## Model: can I predict a win before the match starts?")
+    pre = ["hour", "is_weekend", "match_in_session", "loss_streak_before", "streak_before",
+           "party_size", "days_since_prev"] + (["elo_diff"] if has_elo else [])
+    d = df.dropna(subset=pre + ["win"]).copy()
+    d["days_since_prev"] = d["days_since_prev"].clip(upper=30)
+    cut = int(len(d) * 0.8)  # time-based split: train on past, test on most recent 20%
+    tr, te = d.iloc[:cut], d.iloc[cut:]
+    if te["win"].nunique() == 2 and len(te) >= 30:
+        lr = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000)).fit(tr[pre], tr["win"])
+        gb = GradientBoostingClassifier(max_depth=2, n_estimators=150, learning_rate=.05,
+                                        random_state=0).fit(tr[pre], tr["win"])
+        auc_lr = roc_auc_score(te["win"], lr.predict_proba(te[pre])[:, 1])
+        auc_gb = roc_auc_score(te["win"], gb.predict_proba(te[pre])[:, 1])
+        say(f"- Pre-match features: {', '.join(pre)}")
+        if te["faceit_win_prob"].notna().all():
+            say(f"- Baseline — FACEIT's own pre-match win probability: AUC {roc_auc_score(te['win'], te['faceit_win_prob']):.3f}")
+        say(f"- Test ROC AUC (last 20% of matches): logistic {auc_lr:.3f}, gradient boosting {auc_gb:.3f} "
+            f"(0.5 = coin flip)")
+        imp = permutation_importance(gb, te[pre], te["win"], scoring="roc_auc", n_repeats=20, random_state=0)
+        s = pd.Series(imp.importances_mean, index=pre).sort_values()
+        fig, ax = plt.subplots(figsize=(9, 5))
+        ax.barh([PRETTY.get(c, c) for c in s.index], s.values, color=[C_MAIN if v > 0 else C_ALT for v in s.values])
+        ax.set_xlabel("Drop in AUC when feature is shuffled")
+        ax.set_title("What predicts my wins (before the match)", loc="left", fontweight="bold")
+        fig.tight_layout(); fig.savefig(FIG / "model_importance.png"); plt.close(fig)
+        aucs = {"Coin flip": 0.5, "FACEIT's own\nwin probability": roc_auc_score(te["win"], te["faceit_win_prob"]),
+                "My model\n(logistic)": auc_lr, "My model\n(boosting)": auc_gb}
+        fig, ax = plt.subplots(figsize=(9, 5))
+        b = ax.bar(list(aucs), [v * 100 for v in aucs.values()], color=[C_ALT, C_BAD, C_MAIN, C_MAIN])
+        ax.bar_label(b, labels=[f"{v:.2f}" for v in aucs.values()], padding=4, fontsize=14, fontweight="bold")
+        ax.set_ylim(0, 100); ax.axhline(50, ls="--", c="#333", lw=1)
+        ax.set_ylabel("Prediction quality (ROC AUC × 100)")
+        ax.set_title("Predicting a win before the match = coin flip", loc="left", fontweight="bold")
+        fig.tight_layout(); fig.savefig(FIG / "model_auc.png"); plt.close(fig)
+        say("- Feature importance (permutation, AUC drop): " +
+            ", ".join(f"{k} {v:+.3f}" for k, v in s.sort_values(ascending=False).items()))
+    else:
+        say("- Not enough data for a test split.")
 
 
 if __name__ == "__main__":

@@ -300,6 +300,9 @@ def main():
     else:
         say("- Not enough data for a test split.")
 
+    (ROOT / "reports" / "results.md").write_text("\n".join(OUT), encoding="utf-8")
+    print(f"\nSaved reports/results.md and {len(list(FIG.glob('*.png')))} figures in reports/figures/")
+
 
 if __name__ == "__main__":
     main()
